@@ -153,15 +153,28 @@ describe("API with passport sessions", function () {
     alice.user.should.equal(dbUser);
   });
 
-  it("after a passport logout that kept the session, tokens are not restored and are cleared", async function () {
+  it("after a passport logout that kept the session, tokens are not handed out", async function () {
     // e.g. req.logout({ keepSessionInfo: true }) or a custom logout:
     // passport user gone, req.session.salla still there
     withPassport(alice, undefined);
     await run(api, alice);
     should.not.exist(alice.user);
     should.not.exist(alice.salla);
-    should.not.exist(alice.session.salla);
     should.not.exist(api.getToken(alice));
+    should.not.exist(api.getRefreshToken(alice));
+  });
+
+  it("never deletes stored tokens: they work again once passport is logged in", async function () {
+    // e.g. a transient deserializeUser failure, or setExpressVerify mounted
+    // before passport.session(): isAuthenticated() is false for that moment
+    withPassport(alice, undefined);
+    await run(api, alice);
+    alice.session.salla.token.should.equal("tA");
+    alice.session.salla.refreshToken.should.equal("rA");
+
+    withPassport(alice, { id: "alice" });
+    api.getToken(alice).should.equal("tA");
+    api.getRefreshToken(alice).should.equal("rA");
   });
 });
 

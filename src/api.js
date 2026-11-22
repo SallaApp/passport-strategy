@@ -79,10 +79,10 @@ class API {
     /**
      * Express middleware: restores `req.salla` (and `req.user` when passport
      * has not set it) from the current request's own session. Requests without
-     * a Salla session stay unauthenticated. With passport, tokens are restored
-     * only while passport's session is logged in, and are cleared otherwise.
-     * Requires a session middleware (e.g. express-session) and must come after
-     * `passport.session()`.
+     * a Salla session stay unauthenticated. With passport, tokens are handed
+     * out only while passport's session is logged in; they are never deleted
+     * here (use `logout(req)` for that). Requires a session middleware
+     * (e.g. express-session) and should come after `passport.session()`.
      *
      * Examples:
      *
@@ -98,16 +98,8 @@ class API {
         if (req.originalUrl == "/login" || req.originalUrl.search("/oauth") > -1)
             return next();
 
-        const salla = req.session && req.session.salla;
-        if (!salla || typeof salla.token != "string" || salla.token.length == 0)
-            return next();
-
-        // With passport, its session decides who is logged in: tokens left in
-        // the session after a logout must not log the user back in.
-        if (typeof req.isAuthenticated == "function" && !req.isAuthenticated()) {
-            delete req.session.salla;
-            return next();
-        }
+        const salla = this.__activeSalla(req);
+        if (!salla) return next();
 
         req.salla = {
             token: salla.token,
@@ -130,7 +122,8 @@ class API {
      * @api public
      */
     getToken(req) {
-        return (req && req.session && req.session.salla && req.session.salla.token) || null;
+        const salla = this.__activeSalla(req);
+        return (salla && salla.token) || null;
     }
     /**
      * get the Refresh Token of the request's session
@@ -143,7 +136,24 @@ class API {
      * @api public
      */
     getRefreshToken(req) {
-        return (req && req.session && req.session.salla && req.session.salla.refreshToken) || null;
+        const salla = this.__activeSalla(req);
+        return (salla && salla.refreshToken) || null;
+    }
+    /**
+     * The request's Salla session data, or null. With passport, its session
+     * decides who is logged in: after a logout that kept the session, the
+     * tokens stay stored but are not handed out. Nothing is deleted, so a
+     * transient deserialize failure or middleware order cannot lose tokens.
+     *
+     * @api private
+     */
+    __activeSalla(req) {
+        const salla = req && req.session && req.session.salla;
+        if (!salla || typeof salla.token != "string" || salla.token.length == 0)
+            return null;
+        if (typeof req.isAuthenticated == "function" && !req.isAuthenticated())
+            return null;
+        return salla;
     }
     /**
      * get resorce from the API. `token` is required.
