@@ -109,6 +109,18 @@ describe("API per-request auth isolation", function () {
     api.getRefreshToken(bob).should.equal("rB");
   });
 
+  it("refresh updates expires_in and keeps the refresh token when none is issued", async function () {
+    const refresh = require("passport-oauth2-refresh");
+    const stub = sinon
+      .stub(refresh, "requestNewAccessToken")
+      .callsFake((n, rt, cb) => cb(null, "tA2", undefined, 7200));
+    await api.requestNewAccessToken(api.getRefreshToken(alice), alice);
+    stub.restore();
+    api.getToken(alice).should.equal("tA2");
+    api.getRefreshToken(alice).should.equal("rA");
+    alice.session.salla.expires_in.should.equal(7200);
+  });
+
   it("refresh failure leaves sessions intact", async function () {
     const refresh = require("passport-oauth2-refresh");
     const stub = sinon

@@ -45,6 +45,7 @@ specifying a client ID, client secret, and callback URL.
 
 ```javascript
 const express = require("express");
+const session = require("express-session");
 const passport = require("passport");
 const SallaAPIFactory = require("@salla.sa/passport-strategy");
 const app = express();
@@ -84,6 +85,15 @@ SallaAPI.onAuth((accessToken, refreshToken, expires_in, user) => {
   );
 
 */
+
+// Passport session setup: 2.0.0 keeps the Salla tokens in the session, so a
+// session middleware and passport.session() are required before setExpressVerify.
+passport.serializeUser((user, done) => done(null, user));
+passport.deserializeUser((obj, done) => done(null, obj));
+
+app.use(session({ secret: "CHANGE_ME", resave: false, saveUninitialized: false }));
+app.use(passport.initialize());
+app.use(passport.session());
 
 // we set salla express middleware
 app.use((req, res, next) => SallaAPI.setExpressVerify(req, res, next));

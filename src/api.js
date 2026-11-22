@@ -333,13 +333,16 @@ class API {
             oauth2RefreshToken.requestNewAccessToken(
                 "salla",
                 refreshToken,
-                (err, accessToken, newRefreshToken) => {
+                (err, accessToken, newRefreshToken, expires_in) => {
                     if (err) {
                         return reject({ msg: "Error Refreshing Your Token", err });
                     }
                     if (req && req.session && req.session.salla) {
-                        req.session.salla.token = accessToken;
-                        req.session.salla.refreshToken = newRefreshToken;
+                        const salla = req.session.salla;
+                        salla.token = accessToken;
+                        // keep the current refresh token if none was issued
+                        if (newRefreshToken) salla.refreshToken = newRefreshToken;
+                        if (expires_in) salla.expires_in = expires_in;
                     }
                     return resolve({ msg: "ok", accessToken, newRefreshToken });
                 }
