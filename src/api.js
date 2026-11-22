@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const oauth2RefreshToken = require("passport-oauth2-refresh");
 const Strategy = require("./strategy");
 // Salla API endpoint
@@ -28,7 +29,9 @@ class API {
                 passReqToCallback: true,
             },
             async (req, accessToken, refreshToken, expires_in, user, done) => {
-                this.setAccessToken(req, accessToken, refreshToken, expires_in, user);
+                // passport logs the user in right after this callback, so the
+                // tokens are bound to that login on the next read
+                this.__storeSalla(req, { token: accessToken, refreshToken, expires_in, user });
 
                 if (this._onAuthCallback)
                     this._onAuthCallback(accessToken, refreshToken, expires_in, user);
@@ -57,6 +60,8 @@ class API {
     }
     /**
      * Store the Access Token, Refresh Token and user in the session of `req`.
+     * With passport, they are bound to the passport login of that session at
+     * the time of the call (or to "no login" when there is none).
      *
      * Examples:
      *
@@ -66,15 +71,39 @@ class API {
      * @api public
      */
     setAccessToken(req, token, refreshToken, expires_in, user) {
-        if (req && req.session) {
-            req.session.salla = {
-                token,
-                refreshToken,
-                expires_in: expires_in || null,
-                user: user || null,
-            };
-        }
+        const owner =
+            req && typeof req.isAuthenticated == "function"
+                ? this.__loginOf(req.session)
+                : undefined;
+        this.__storeSalla(req, { token, refreshToken, expires_in, user }, owner);
         return this;
+    }
+    /**
+     * @param owner undefined = bind to the next passport login seen,
+     *              null = stored without a passport login, string = bound login
+     * @api private
+     */
+    __storeSalla(req, { token, refreshToken, expires_in, user }, owner) {
+        if (!req || !req.session) return;
+        req.session.salla = {
+            token,
+            refreshToken,
+            expires_in: expires_in || null,
+            user: user || null,
+        };
+        if (owner !== undefined) req.session.salla.owner = owner;
+    }
+    /**
+     * A hash of the passport login stored in the session (passport removes it
+     * on every logout and when deserializeUser finds no user), or null. Only a
+     * hash is kept, so the serialized user is not copied into session.salla.
+     *
+     * @api private
+     */
+    __loginOf(session) {
+        const login = session && session.passport && session.passport.user;
+        if (login === undefined) return null;
+        return crypto.createHash("sha256").update(JSON.stringify(login)).digest("hex");
     }
     /**
      * Express middleware: restores `req.salla` (and `req.user` when passport
@@ -106,8 +135,10 @@ class API {
             refreshToken: salla.refreshToken,
             expires_in: salla.expires_in,
         };
-        // never replace the user passport deserialized
-        if (!req.user) req.user = salla.user;
+        // with passport, req.user is passport's alone (even when it has not
+        // deserialized one yet); only fill it in for apps without passport
+        if (typeof req.isAuthenticated != "function" && !req.user)
+            req.user = salla.user;
 
         next();
     }
@@ -142,13 +173,12 @@ class API {
     /**
      * The request's Salla session data, or null.
      *
-     * With passport, the tokens are bound to the passport user stored in the
-     * session (`req.session.passport.user`, which passport removes on every
-     * logout and when deserializeUser finds no user). They are deleted when
-     * that login is gone or belongs to someone else, so a logout that keeps
-     * the session (or another user logging in on it) cannot reuse them.
-     * The stored login is read from the session itself, not `req.user`, so
-     * middleware order or a deserialize error does not lose tokens.
+     * With passport, the tokens are bound to the passport login stored in the
+     * session (`req.session.passport.user`), read from the session itself, not
+     * `req.user`, so middleware order or a deserialize error does not matter.
+     * They are deleted only on positive evidence of a logout: they were bound
+     * to a login and that login has ended or belongs to someone else. In every
+     * other case they are kept, and only handed out to the login they belong to.
      *
      * @api private
      */
@@ -159,14 +189,23 @@ class API {
             return null;
         if (typeof req.isAuthenticated != "function") return salla; // no passport
 
-        const login = session.passport && session.passport.user;
-        const owner = login === undefined ? undefined : JSON.stringify(login);
-        if (owner === undefined || (salla.owner && salla.owner !== owner)) {
+        const login = this.__loginOf(session);
+        if (salla.owner === undefined) {
+            // Written by the Salla login: bind to the passport login it created.
+            // With no login (passport sessions not used for it), bind to
+            // "no login", so a later login by anyone never claims them.
+            salla.owner = login;
+            return salla;
+        }
+        if (salla.owner === login) return salla;
+        if (salla.owner !== null) {
+            // the login these tokens belonged to ended, or another user logged in
             delete session.salla;
             return null;
         }
-        if (!salla.owner) salla.owner = owner; // first request after login
-        return salla;
+        // stored without a passport login and someone has logged in since:
+        // keep them, but do not hand them to that login
+        return null;
     }
     /**
      * get resorce from the API. `token` is required.

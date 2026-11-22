@@ -198,9 +198,69 @@ describe("API with passport sessions", function () {
     should.not.exist(api.getToken(alice));
   });
 
+  it("a Salla login on a logged-out session is never claimed by a later login", async function () {
+    // passport has a session record but no login (e.g. after a logout) and
+    // the Salla login did not create one (e.g. session: false)
+    alice.session.passport = {};
+    withPassport(alice, undefined);
+    await run(api, alice);
+    api.getToken(alice).should.equal("tA");
+    // bob logs in on that session later: he does not get alice's tokens
+    withPassport(alice, "bob-id");
+    await run(api, alice);
+    should.not.exist(alice.salla);
+    should.not.exist(api.getToken(alice));
+  });
+
+  it("with passport, req.user is never filled from the Salla session", async function () {
+    // e.g. setExpressVerify mounted before passport.session()
+    withPassport(alice, "alice-id", null);
+    await run(api, alice);
+    alice.salla.token.should.equal("tA");
+    should.not.exist(alice.user);
+  });
+
+  it("does not copy the serialized passport user into the Salla session", async function () {
+    withPassport(alice, { id: "alice", email: "alice@example.com" });
+    await run(api, alice);
+    alice.session.salla.owner.should.match(/^[0-9a-f]{64}$/);
+    JSON.stringify(alice.session.salla).should.not.match(/alice@example\.com/);
+  });
+
+  it("works with passport.initialize() but no passport sessions", async function () {
+    // no req.session.passport at all: passport sessions are not used
+    alice.user = undefined;
+    alice.isAuthenticated = () => !!alice.user;
+    await run(api, alice);
+    alice.salla.token.should.equal("tA");
+    api.getRefreshToken(alice).should.equal("rA");
+    // a later passport login by someone else does not get them
+    withPassport(alice, "bob-id");
+    should.not.exist(api.getToken(alice));
+    alice.session.salla.token.should.equal("tA");
+  });
+
+  it("setAccessToken without a passport login: usable, kept, never handed to a later login", async function () {
+    const req = { originalUrl: "/", session: {}, isAuthenticated: () => false };
+    api.setAccessToken(req, "tDb", "rDb", 3600, { id: "db" });
+    api.getToken(req).should.equal("tDb");
+    withPassport(req, "bob-id");
+    should.not.exist(api.getToken(req));
+    req.session.salla.refreshToken.should.equal("rDb");
+  });
+
+  it("setAccessToken while logged in binds to that login", async function () {
+    const req = withPassport({ originalUrl: "/", session: {} }, "carol-id");
+    api.setAccessToken(req, "tC", "rC");
+    api.getToken(req).should.equal("tC");
+    withPassport(req, undefined); // carol logs out, session kept
+    should.not.exist(api.getToken(req));
+    should.not.exist(req.session.salla);
+  });
+
   it("keeps tokens when only req.user is missing (middleware order, deserialize error)", async function () {
     // passport's stored login is intact, req.user just isn't set yet
-    withPassport(alice, "alice-id", undefined);
+    withPassport(alice, "alice-id", null);
     await run(api, alice);
     alice.session.salla.token.should.equal("tA");
     api.getToken(alice).should.equal("tA");
