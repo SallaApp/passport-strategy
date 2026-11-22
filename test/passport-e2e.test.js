@@ -6,6 +6,7 @@
  * written to req.session.salla by the verify callback only survive when the
  * callback route uses `keepSessionInfo: true`.
  */
+const crypto = require("crypto");
 const should = require("should");
 const express = require("express");
 const session = require("express-session");
@@ -35,7 +36,22 @@ function buildApp({ keepSessionInfo }) {
   passport.deserializeUser((user, done) => done(null, user));
 
   const app = express();
-  app.use(session({ secret: "test", resave: false, saveUninitialized: true }));
+  app.use(
+    session({
+      name: "salla.test.sid",
+      secret: crypto.randomBytes(16).toString("hex"),
+      resave: false,
+      saveUninitialized: true,
+      cookie: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        domain: "127.0.0.1",
+        expires: new Date(Date.now() + 60 * 1000),
+        maxAge: 60 * 1000, // last one wins in express-session
+      },
+    })
+  );
   app.use(passport.initialize());
   app.use(passport.session());
   app.use((req, res, next) => api.setExpressVerify(req, res, next));
