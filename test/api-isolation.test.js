@@ -132,8 +132,16 @@ describe("API per-request auth isolation", function () {
 });
 
 describe("API with passport sessions", function () {
-  // req.isAuthenticated() as passport defines it: true when req.user is set
-  const withPassport = (req, user) => {
+  // Simulate passport: `stored` is the login passport keeps in the session
+  // (req.session.passport.user, removed on logout); `user` is what
+  // passport.session() deserialized into req.user for this request.
+  const withPassport = (req, stored, user = stored) => {
+    delete req.salla; // each call simulates a new request on the same session
+    if (stored === undefined) {
+      if (req.session.passport) delete req.session.passport.user;
+    } else {
+      req.session.passport = { user: stored };
+    }
     req.user = user;
     req.isAuthenticated = () => !!req.user;
     return req;
@@ -147,32 +155,42 @@ describe("API with passport sessions", function () {
 
   it("restores tokens while passport is logged in and keeps passport's req.user", async function () {
     const dbUser = { id: "alice", fromDb: true };
-    withPassport(alice, dbUser);
+    withPassport(alice, "alice-id", dbUser);
     await run(api, alice);
     alice.salla.token.should.equal("tA");
     alice.user.should.equal(dbUser);
   });
 
-  it("after a passport logout that kept the session, tokens are not handed out", async function () {
+  it("a passport logout that kept the session deletes the tokens", async function () {
     // e.g. req.logout({ keepSessionInfo: true }) or a custom logout:
-    // passport user gone, req.session.salla still there
+    // passport removes its stored user, req.session.salla is still there
+    withPassport(alice, "alice-id");
+    await run(api, alice);
     withPassport(alice, undefined);
     await run(api, alice);
     should.not.exist(alice.user);
     should.not.exist(alice.salla);
+    should.not.exist(alice.session.salla);
     should.not.exist(api.getToken(alice));
     should.not.exist(api.getRefreshToken(alice));
   });
 
-  it("never deletes stored tokens: they work again once passport is logged in", async function () {
-    // e.g. a transient deserializeUser failure, or setExpressVerify mounted
-    // before passport.session(): isAuthenticated() is false for that moment
-    withPassport(alice, undefined);
+  it("another user logging in on the same session does not get the tokens", async function () {
+    // alice logs out keeping the session, bob logs in with another strategy
+    withPassport(alice, "alice-id");
+    await run(api, alice);
+    withPassport(alice, "bob-id");
+    await run(api, alice);
+    should.not.exist(alice.salla);
+    should.not.exist(alice.session.salla);
+    should.not.exist(api.getToken(alice));
+  });
+
+  it("keeps tokens when only req.user is missing (middleware order, deserialize error)", async function () {
+    // passport's stored login is intact, req.user just isn't set yet
+    withPassport(alice, "alice-id", undefined);
     await run(api, alice);
     alice.session.salla.token.should.equal("tA");
-    alice.session.salla.refreshToken.should.equal("rA");
-
-    withPassport(alice, { id: "alice" });
     api.getToken(alice).should.equal("tA");
     api.getRefreshToken(alice).should.equal("rA");
   });

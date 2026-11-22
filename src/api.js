@@ -79,9 +79,9 @@ class API {
     /**
      * Express middleware: restores `req.salla` (and `req.user` when passport
      * has not set it) from the current request's own session. Requests without
-     * a Salla session stay unauthenticated. With passport, tokens are handed
-     * out only while passport's session is logged in; they are never deleted
-     * here (use `logout(req)` for that). Requires a session middleware
+     * a Salla session stay unauthenticated. With passport, tokens are bound to
+     * the passport login stored in the session and deleted once that login is
+     * gone or belongs to another user. Requires a session middleware
      * (e.g. express-session) and should come after `passport.session()`.
      *
      * Examples:
@@ -140,19 +140,32 @@ class API {
         return (salla && salla.refreshToken) || null;
     }
     /**
-     * The request's Salla session data, or null. With passport, its session
-     * decides who is logged in: after a logout that kept the session, the
-     * tokens stay stored but are not handed out. Nothing is deleted, so a
-     * transient deserialize failure or middleware order cannot lose tokens.
+     * The request's Salla session data, or null.
+     *
+     * With passport, the tokens are bound to the passport user stored in the
+     * session (`req.session.passport.user`, which passport removes on every
+     * logout and when deserializeUser finds no user). They are deleted when
+     * that login is gone or belongs to someone else, so a logout that keeps
+     * the session (or another user logging in on it) cannot reuse them.
+     * The stored login is read from the session itself, not `req.user`, so
+     * middleware order or a deserialize error does not lose tokens.
      *
      * @api private
      */
     __activeSalla(req) {
-        const salla = req && req.session && req.session.salla;
+        const session = req && req.session;
+        const salla = session && session.salla;
         if (!salla || typeof salla.token != "string" || salla.token.length == 0)
             return null;
-        if (typeof req.isAuthenticated == "function" && !req.isAuthenticated())
+        if (typeof req.isAuthenticated != "function") return salla; // no passport
+
+        const login = session.passport && session.passport.user;
+        const owner = login === undefined ? undefined : JSON.stringify(login);
+        if (owner === undefined || (salla.owner && salla.owner !== owner)) {
+            delete session.salla;
             return null;
+        }
+        if (!salla.owner) salla.owner = owner; // first request after login
         return salla;
     }
     /**
