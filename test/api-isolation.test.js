@@ -130,3 +130,62 @@ describe("API per-request auth isolation", function () {
     api.setAccessToken({}, "t", "r").should.equal(api);
   });
 });
+
+describe("API with passport sessions", function () {
+  // req.isAuthenticated() as passport defines it: true when req.user is set
+  const withPassport = (req, user) => {
+    req.user = user;
+    req.isAuthenticated = () => !!req.user;
+    return req;
+  };
+  let api, alice;
+  beforeEach(async function () {
+    api = mk();
+    alice = { originalUrl: "/", session: {} };
+    await login(api, alice, "tA", "rA", { id: "alice" });
+  });
+
+  it("restores tokens while passport is logged in and keeps passport's req.user", async function () {
+    const dbUser = { id: "alice", fromDb: true };
+    withPassport(alice, dbUser);
+    await run(api, alice);
+    alice.salla.token.should.equal("tA");
+    alice.user.should.equal(dbUser);
+  });
+
+  it("after a passport logout that kept the session, tokens are not restored and are cleared", async function () {
+    // e.g. req.logout({ keepSessionInfo: true }) or a custom logout:
+    // passport user gone, req.session.salla still there
+    withPassport(alice, undefined);
+    await run(api, alice);
+    should.not.exist(alice.user);
+    should.not.exist(alice.salla);
+    should.not.exist(alice.session.salla);
+    should.not.exist(api.getToken(alice));
+  });
+});
+
+describe("API strategy wiring", function () {
+  it("a real strategy.authenticate() callback stores tokens in req.session (passReqToCallback)", async function () {
+    const api = mk();
+    const key = api._strategy._key;
+    const req = { query: { code: "c1", state: "s1" }, session: { [key]: { state: "s1" } } };
+    sinon.stub(api._strategy._oauth2, "getOAuthAccessToken").callsFake((code, params, cb) =>
+      cb(null, "tReal", "rReal", 3600, {})
+    );
+    sinon.stub(api._strategy, "userProfile").callsFake((token, done) => done(null, { id: "u1" }));
+
+    const user = await new Promise((resolve, reject) => {
+      const strategy = Object.create(api._strategy);
+      strategy.success = resolve;
+      strategy.fail = (info) => reject(new Error("fail: " + JSON.stringify(info)));
+      strategy.error = reject;
+      strategy.redirect = () => reject(new Error("unexpected redirect"));
+      strategy.authenticate(req, {});
+    });
+
+    user.id.should.equal("u1");
+    req.session.salla.token.should.equal("tReal");
+    req.session.salla.refreshToken.should.equal("rReal");
+  });
+});

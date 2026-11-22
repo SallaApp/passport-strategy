@@ -214,7 +214,7 @@ Earlier versions kept the access token, refresh token and user on the `API` inst
 
 - A session middleware (e.g. `express-session`) is required **before** `setExpressVerify`; credentials are kept in `req.session.salla`.
 - On passport >= 0.6, the callback route **must** use `passport.authenticate("salla", { keepSessionInfo: true })`. Passport regenerates the session at login, and without this option the Salla tokens are dropped.
-- `setExpressVerify` sets `req.user` and `req.salla` (`{token, refreshToken, expires_in}`) only from the request's own session, and no longer overwrites `req.query`.
+- `setExpressVerify` sets `req.salla` (`{token, refreshToken, expires_in}`) only from the request's own session, and no longer overwrites `req.query`. Place it **after** `passport.session()`: with passport, tokens are restored only while passport's session is logged in (and are cleared after a logout), and `req.user` is left as passport set it.
 - `setAccessToken(req, token, refreshToken, expires_in, user)`, `getToken(req)`, `getRefreshToken(req)`, `logout(req)` now take `req`.
 - `fetchResource`, `getResourceOwner`, `getAllOrders`, `getAllCustomers` require an explicit token (`API.getAllOrders(API.getToken(req))`); there is no implicit fallback and they reject if it is missing.
 - `requestNewAccessToken(refreshToken, req)` requires the refresh token; pass `req` to update that session.

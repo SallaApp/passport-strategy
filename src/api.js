@@ -77,13 +77,18 @@ class API {
         return this;
     }
     /**
-     * Express middleware: restores `req.user` and `req.salla` from the current
-     * request's own session. Requests without a Salla session stay
-     * unauthenticated. Requires a session middleware (e.g. express-session).
+     * Express middleware: restores `req.salla` (and `req.user` when passport
+     * has not set it) from the current request's own session. Requests without
+     * a Salla session stay unauthenticated. With passport, tokens are restored
+     * only while passport's session is logged in, and are cleared otherwise.
+     * Requires a session middleware (e.g. express-session) and must come after
+     * `passport.session()`.
      *
      * Examples:
      *
      *     app.use(session({ ... }));
+     *     app.use(passport.initialize());
+     *     app.use(passport.session());
      *     app.use((req, res, next) => API.setExpressVerify(req, res, next));
      *
      * @return null (express chain next)
@@ -94,14 +99,23 @@ class API {
             return next();
 
         const salla = req.session && req.session.salla;
-        if (salla && typeof salla.token == "string" && salla.token.length > 0) {
-            req.salla = {
-                token: salla.token,
-                refreshToken: salla.refreshToken,
-                expires_in: salla.expires_in,
-            };
-            req.user = salla.user;
+        if (!salla || typeof salla.token != "string" || salla.token.length == 0)
+            return next();
+
+        // With passport, its session decides who is logged in: tokens left in
+        // the session after a logout must not log the user back in.
+        if (typeof req.isAuthenticated == "function" && !req.isAuthenticated()) {
+            delete req.session.salla;
+            return next();
         }
+
+        req.salla = {
+            token: salla.token,
+            refreshToken: salla.refreshToken,
+            expires_in: salla.expires_in,
+        };
+        // never replace the user passport deserialized
+        if (!req.user) req.user = salla.user;
 
         next();
     }
