@@ -136,16 +136,17 @@ app.listen(port, function () {
 
 ## Refreshing a Token
 
-Refresh tokens can be received by calling SallaAPI.refreshToken() function, which returns a Promies.
+A new access token can be requested with `SallaAPI.requestNewAccessToken(refreshToken, req)`, which returns a Promise. Passing `req` also updates the tokens stored in that request's session.
 
 ```javascript
-const SallaAPI = require("@salla.sa/passport-strategy");
-
-SallaAPI.requestNewAccessToken(SallaAPI.getRefreshToken())
-  .then(({ accessToken, newRefreshToken }) => {
-    // save new access token and refresh token to your database
-  })
-  .catch((err) => res.send(err));
+app.get("/refreshToken", ensureAuthenticated, function (req, res) {
+  SallaAPI.requestNewAccessToken(SallaAPI.getRefreshToken(req), req)
+    .then(({ accessToken, newRefreshToken }) => {
+      // save new access token and refresh token to your database
+      res.send({ ok: true });
+    })
+    .catch((err) => res.send(err));
+});
 ```
 
 ## Examples
@@ -157,7 +158,7 @@ Getting All Orders from the store
 ```javascript
 app.get("/orders", ensureAuthenticated, async function (req, res) {
   res.render("orders.html", {
-    orders: await SallaAPI.getAllOrders(),
+    orders: await SallaAPI.getAllOrders(SallaAPI.getToken(req)),
   });
 });
 ```
@@ -169,6 +170,7 @@ app.get("/customers", ensureAuthenticated, async function (req, res) {
   res.render("orders.html", {
     customers: await SallaAPI.fetchResource({
       url: "https://api.salla.dev/admin/v2/customers",
+      token: SallaAPI.getToken(req),
     }),
   });
 });
