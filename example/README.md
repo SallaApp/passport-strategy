@@ -6,6 +6,7 @@ If you want to run the project
 1. Add `http://localhost:8081/oauth/callback` as a redirect URI to your app profile.
 1. Rename the file `.env.exmaple` to  `.env` and filling with the following:
 
+
    ```sh
    CLIENT_ID=
    CLIENT_SECRET=
